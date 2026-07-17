@@ -1,0 +1,84 @@
+# Production Argo CD Helm values overlay for JIT approval + ephemeral-access.
+# Chart: argo/argo-cd
+#
+# Allowed image registries:
+#   - JFrog Docker repo (custom images only, if you mirror the installer)
+#   - quay.io/argoproj/*
+#   - quay.io/argoprojlabs/*   (argocd-extension-installer default)
+#
+# UI extension tarballs are fetched from JFrog generic (not Quay).
+#
+# Replace every REPLACE_* placeholder before apply. Merge with your existing
+# Argo CD values (OIDC, ingress, HA, etc.).
+#
+# Lab and production both use server.extensions.extensionList for UI tarballs.
+# This overlay drops kind/demo hostAliases, Gitea repos, and NodePort.
+
+# ---------------------------------------------------------------------------
+# Placeholders (search/replace)
+# ---------------------------------------------------------------------------
+#   REPLACE_JFROG_HOST          e.g. artifactory.example.com
+#   REPLACE_GENERIC_REPO        e.g. generic-local  (UI tarballs)
+#   REPLACE_APPROVAL_GATE_VER   e.g. 0.1.0
+#   REPLACE_EPHEMERAL_UI_VER    e.g. v1.1.0  (must match Argo CD UI compatibility)
+#   REPLACE_OIDC_* / groups     your IdP issuer and group→role bindings
+# ---------------------------------------------------------------------------
+
+configs:
+  params:
+    # Required for proxy extensions (ephemeral + approval-gate APIs)
+    server.enable.proxy.extension: "true"
+
+  cm:
+    # url: https://argocd.example.com
+    # oidc.config: |
+    #   name: REPLACE_OIDC_NAME
+    #   issuer: REPLACE_OIDC_ISSUER
+    #   clientID: REPLACE_OIDC_CLIENT_ID
+    #   enablePKCEAuthentication: true
+    #   requestedScopes: ["openid", "profile", "email", "groups"]
+    #   requestedIDTokenClaims:
+    #     groups:
+    #       essential: true
+
+    # Backend proxy wiring (in-cluster Service DNS)
+    extension.config.ephemeral: |
+      services:
+      - url: http://backend.argocd-ephemeral-access.svc.cluster.local
+    extension.config.approval-gate: |
+      services:
+      - url: http://approval-gate-api.argocd-ephemeral-access.svc.cluster.local:8090
+
+  rbac:
+    create: true
+    # Required for ephemeral-access: AppProject role.Groups are usernames/emails.
+    # scopes: '[groups, email]'
+    # Merge these policies into your existing policy.csv (do not replace wholesale).
+    # policy.csv: |
+    #   # Developers: request elevation
+    #   p, role:app-developer, extensions, invoke, ephemeral, allow
+    #   g, REPLACE_DEV_GROUP, role:app-developer
+    #
+    #   # Approvers: SRE approval queue
+    #   p, role:sre-admin, extensions, invoke, approval-gate, allow
+    #   p, role:sre-admin, extensions, invoke, ephemeral, allow
+    #   g, REPLACE_SRE_GROUP, role:sre-admin
+
+server:
+  extensions:
+    enabled: true
+    extensionList:
+      - name: extension-ephemeral-access
+        env:
+          - name: EXTENSION_URL
+            value: https://github.com/argoproj-labs/argocd-ephemeral-access/releases/download/v1.1.0/extension.tar.gz
+          - name: EXTENSION_CHECKSUM_URL
+            value: https://github.com/argoproj-labs/argocd-ephemeral-access/releases/download/v1.1.0/extension_checksums.txt
+      - name: extension-approval-gate
+        env:
+          - name: EXTENSION
+            value: approval-gate
+          - name: EXTENSION_URL
+            value: https://github.com/bprathap104/approval-gate/releases/download/v0.1.0/extension.tar.gz
+          - name: EXTENSION_CHECKSUM_URL
+            value: https://github.com/bprathap104/approval-gate/releases/download/v0.1.0/extension_checksums.txt

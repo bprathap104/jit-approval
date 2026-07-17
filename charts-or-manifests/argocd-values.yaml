@@ -1,0 +1,115 @@
+# Argo CD Helm values for JIT Approval Lab
+# Chart: argo/argo-cd 9.4.9 (appVersion v3.3.2)
+# Pin with: helm upgrade --install argocd argo/argo-cd --version 9.4.9 ...
+
+global:
+  domain: localhost
+  # argo-cd chart only injects hostAliases from global.* (not server/repoServer)
+  hostAliases:
+    - ip: "HOST_GATEWAY_IP"
+      hostnames:
+        - host.docker.internal
+        - keycloak.local
+        - gitea.local
+
+configs:
+  params:
+    server.insecure: true
+    server.enable.proxy.extension: "true"
+
+  cm:
+    url: http://localhost:8088
+    # OIDC via Keycloak (host gateway from kind nodes)
+    oidc.config: |
+      name: Keycloak
+      issuer: http://host.docker.internal:8080/realms/jit-approval
+      clientID: argocd
+      enablePKCEAuthentication: true
+      requestedScopes: ["openid", "profile", "email", "groups"]
+      requestedIDTokenClaims:
+        groups:
+          essential: true
+    # Proxy extensions
+    extension.config.ephemeral: |
+      services:
+      - url: http://backend.argocd-ephemeral-access.svc.cluster.local
+    extension.config.approval-gate: |
+      services:
+      - url: http://approval-gate-api.argocd-ephemeral-access.svc.cluster.local:8090
+
+  rbac:
+    create: true
+    policy.default: role:readonly
+    # Include email so AppProject ephemeral role.Groups (username/email) match JWT claims.
+    # Ephemeral-access binds ar.Spec.Subject.Username into role.Groups; GetUserIdentifier is sub UUID.
+    scopes: '[groups, email]'
+    policy.csv: |
+      # Standing developer: get + sync on app1
+      p, role:app1-developer, applications, get, app1/*, allow
+      p, role:app1-developer, applications, sync, app1/*, allow
+      p, role:app1-developer, projects, get, app1, allow
+      p, role:app1-developer, repositories, get, *, allow
+      p, role:app1-developer, extensions, invoke, ephemeral, allow
+      g, argocdaz-am-app1-developer, role:app1-developer
+
+      # SRE-admin: approve via approval-gate; can view apps/projects
+      p, role:sre-admin, applications, get, */*, allow
+      p, role:sre-admin, projects, get, *, allow
+      p, role:sre-admin, repositories, get, *, allow
+      p, role:sre-admin, extensions, invoke, approval-gate, allow
+      p, role:sre-admin, extensions, invoke, ephemeral, allow
+      g, argocdaz-am-sre-admin, role:sre-admin
+
+  # Register Gitea demo repos (HTTP)
+  repositories:
+    gitea-app1-demo:
+      url: http://host.docker.internal:3000/gitops/app1-demo.git
+      type: git
+      name: gitea-app1-demo
+      insecure: "true"
+      username: giteaadmin
+      password: giteaadmin
+    gitea-app1-api:
+      url: http://host.docker.internal:3000/gitops/app1-api.git
+      type: git
+      name: gitea-app1-api
+      insecure: "true"
+      username: giteaadmin
+      password: giteaadmin
+
+server:
+  service:
+    type: NodePort
+    nodePortHttp: 30080
+    nodePortHttps: 30443
+  ingress:
+    enabled: false
+  extensions:
+    enabled: true
+    # UI extension installers (no Deployment patches — all via this values file)
+    # Kind nodes need outbound HTTPS to github.com.
+    extensionList:
+      - name: extension-ephemeral-access
+        env:
+          # v1.2.0 requires Argo CD >= 3.5; this lab runs 3.3.2 → keep ephemeral UI at v1.1.0
+          - name: EXTENSION_URL
+            value: https://github.com/argoproj-labs/argocd-ephemeral-access/releases/download/v1.1.0/extension.tar.gz
+          - name: EXTENSION_CHECKSUM_URL
+            value: https://github.com/argoproj-labs/argocd-ephemeral-access/releases/download/v1.1.0/extension_checksums.txt
+      - name: extension-approval-gate
+        env:
+          - name: EXTENSION
+            value: approval-gate
+          - name: EXTENSION_URL
+            value: https://github.com/bprathap104/approval-gate/releases/download/v0.1.0/extension.tar.gz
+          - name: EXTENSION_CHECKSUM_URL
+            value: https://github.com/bprathap104/approval-gate/releases/download/v0.1.0/extension_checksums.txt
+
+applicationSet:
+  enabled: false
+
+notifications:
+  enabled: false
+
+dex:
+  enabled: false

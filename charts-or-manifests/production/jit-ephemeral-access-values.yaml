@@ -1,0 +1,76 @@
+# Production values for chart: charts-or-manifests/jit-ephemeral-access
+#
+# Allowed image registries:
+#   - JFrog Docker repo (custom approval-plugin / approval-gate-api)
+#   - quay.io/argoproj/*
+#   - quay.io/argoprojlabs/*
+#
+# Upstream ephemeral-access stays on Quay. Only push custom images to JFrog.
+#
+# Create the Docker pull secret in the target namespace if JFrog is private:
+#
+#   kubectl -n argocd-ephemeral-access create secret docker-registry jfrog-docker-pull \
+#     --docker-server=REPLACE_JFROG_HOST \
+#     --docker-username=... --docker-password=...
+
+namespace: argocd-ephemeral-access
+
+# Needed only for JFrog-hosted custom images (Quay pulls need no secret).
+imagePullSecrets:
+  - name: jfrog-docker-pull
+
+# Upstream — pull directly from Quay (allowed registry)
+image:
+  repository: quay.io/argoprojlabs/argocd-ephemeral-access
+  tag: v1.1.0
+  pullPolicy: IfNotPresent
+
+# Custom — publish to JFrog
+plugin:
+  image: REPLACE_JFROG_HOST/REPLACE_DOCKER_REPO/approval-plugin:REPLACE_APPROVAL_GATE_VER
+  pullPolicy: IfNotPresent
+
+controller:
+  requeueInterval: 15s
+  # Production: tune to your elevation TTL policy
+  requestTimeout: 2h
+  accessRequestTTL: ""
+
+backend:
+  # Production: elevation window after grant (lab uses 2m for demos)
+  defaultAccessDuration: 30m
+
+approvalGate:
+  enabled: true
+  image: REPLACE_JFROG_HOST/REPLACE_DOCKER_REPO/approval-gate-api:REPLACE_APPROVAL_GATE_VER
+  pullPolicy: IfNotPresent
+  port: 8090
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+# RoleTemplate + AccessBinding — replace subjects/policies for your AppProject.
+# Set enabled: false if you manage RoleTemplates out-of-band.
+roleTemplate:
+  enabled: true
+  name: REPLACE_ROLE_TEMPLATE_NAME
+  roleName: REPLACE_ELEVATED_ROLE_NAME
+  description: Elevated admin permissions on application {{.application}}
+  friendlyName: Elevated Admin
+  ordinal: 20
+  subjects:
+    - REPLACE_DEV_GROUP
+  policies:
+    - "p, {{.role}}, applications, get, {{.project}}/{{.application}}, allow"
+    - "p, {{.role}}, applications, sync, {{.project}}/{{.application}}, allow"
+    - "p, {{.role}}, applications, update, {{.project}}/{{.application}}, allow"
+    - "p, {{.role}}, applications, action/*, {{.project}}/{{.application}}, allow"
+    # Argo CD 3.x fine-grained: delete/<group>/<kind>/<namespace>/<name>
+    - "p, {{.role}}, applications, delete/*/Pod/*/*, {{.project}}/{{.application}}, allow"
+    - "p, {{.role}}, applications, override, {{.project}}/{{.application}}, allow"
+    - "p, {{.role}}, logs, get, {{.project}}/{{.application}}, allow"
+    - "p, {{.role}}, exec, create, {{.project}}/{{.application}}, allow"

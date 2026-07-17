@@ -1,0 +1,6 @@
+apiVersion: v2
+name: approval-gate
+description: Approval-gate API for use with an existing argocd-ephemeral-access install
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

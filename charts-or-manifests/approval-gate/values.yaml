@@ -1,0 +1,17 @@
+# Target namespace (usually the same as ephemeral-access)
+namespace: argocd-ephemeral-access
+
+# Optional private registry
+imagePullSecrets: []
+
+image: jit-approval/approval-gate-api:local
+pullPolicy: IfNotPresent
+port: 8090
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
